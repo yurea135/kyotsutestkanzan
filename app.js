@@ -3,14 +3,21 @@
 (function () {
   'use strict';
 
-  const STORAGE_KEY_STATE = 'kyotsu_keisha_state_v2';
+  const STORAGE_KEY_SCORES = 'kyotsu_keisha_scores_v1';
+  const STORAGE_KEY_CUSTOM = 'kyotsu_keisha_custom_presets_v1';
+
   const SUBJECTS = window.SUBJECT_DEFS;
+  const BUILTIN_PRESETS = window.BUILTIN_PRESETS;
 
   const state = {
     scores: {},
     enabled: {},
     weights: {},
-    targetPct: 85.0
+    activePresetId: BUILTIN_PRESETS[0].id,
+    targetPct: BUILTIN_PRESETS[0].borderPct || 85.0,
+    customPresets: [],
+    activeTab: 'simulator',
+    compareSortDesc: true
   };
 
   let comparisonChart = null;
@@ -55,6 +62,13 @@
   }
 
   // --- Formatting helpers ---
+  function fmtNum(num, decimals) {
+    if (!Number.isFinite(num)) return '0';
+    const factor = Math.pow(10, decimals);
+    const rounded = Math.round(num * factor) / factor;
+    return decimals === 0 ? String(Math.round(rounded)) : rounded.toFixed(decimals).replace(/\.0+$/, (m) => decimals === 2 ? m : '');
+  }
+
   function fmtScore(num) {
     if (!Number.isFinite(num)) return '0';
     const rounded = Math.round(num * 100) / 100;
@@ -67,7 +81,7 @@
   }
 
   // --- Core Calculation ---
-  function calculate() {
+  function calculateForWeights(weightsMap) {
     let rawSum = 0;
     let rawMax = 0;
     let weightedSum = 0;
@@ -77,7 +91,7 @@
     for (const subj of SUBJECTS) {
       const isEnabled = Boolean(state.enabled[subj.id]);
       const rawScore = isEnabled ? Math.min(Math.max(Number(state.scores[subj.id]) || 0, 0), subj.rawMax) : 0;
-      const wMax = Math.max(Number(state.weights[subj.id]) || 0, 0);
+      const wMax = Math.max(Number(weightsMap[subj.id]) || 0, 0);
       const ratio = subj.rawMax > 0 ? wMax / subj.rawMax : 0;
       const wScore = rawScore * ratio;
 
@@ -92,6 +106,7 @@
         id: subj.id,
         name: subj.name,
         shortName: subj.shortName,
+        group: subj.group,
         enabled: isEnabled,
         rawScore,
         rawMax: subj.rawMax,
@@ -99,7 +114,8 @@
         weightMax: wMax,
         ratio,
         weightedScore: wScore,
-        weightedPct: wMax > 0 ? (wScore / wMax) * 100 : 0
+        weightedPct: wMax > 0 ? (wScore / wMax) * 100 : 0,
+        color: subj.color
       });
     }
 
@@ -121,29 +137,104 @@
 
   // --- Initialization ---
   function initState() {
-    const saved = safeGetStorage(STORAGE_KEY_STATE);
-    for (const subj of SUBJECTS) {
-      state.scores[subj.id] = saved && typeof saved.scores?.[subj.id] === 'number'
-        ? saved.scores[subj.id]
-        : subj.defaultScore;
-      state.enabled[subj.id] = saved && typeof saved.enabled?.[subj.id] === 'boolean'
-        ? saved.enabled[subj.id]
-        : subj.defaultEnabled;
-      state.weights[subj.id] = saved && typeof saved.weights?.[subj.id] === 'number'
-        ? saved.weights[subj.id]
-        : subj.defaultWeight;
-    }
-    if (saved && typeof saved.targetPct === 'number') {
-      state.targetPct = saved.targetPct;
-    }
-    const targetInput = document.getElementById('targetPctInput');
-    if (targetInput) targetInput.value = state.targetPct;
+    const savedScores = safeGetStorage(STORAGE_KEY_SCORES);
+    const savedCustom = safeGetStorage(STORAGE_KEY_CUSTOM);
 
+    if (Array.isArray(savedCustom)) {
+      state.customPresets = savedCustom;
+    }
+
+    for (const subj of SUBJECTS) {
+      state.scores[subj.id] = savedScores && typeof savedScores.scores?.[subj.id] === 'number'
+        ? savedScores.scores[subj.id]
+        : subj.defaultScore;
+      state.enabled[subj.id] = savedScores && typeof savedScores.enabled?.[subj.id] === 'boolean'
+        ? savedScores.enabled[subj.id]
+        : subj.defaultEnabled;
+    }
+
+    applyPreset(BUILTIN_PRESETS[0].id, true);
+  }
+
+  function getAllPresets() {
+    return [...BUILTIN_PRESETS, ...state.customPresets];
+  }
+
+  function applyPreset(presetId, skipToast) {
+    const preset = getAllPresets().find((p) => p.id === presetId);
+    if (!preset) return;
+
+    state.activePresetId = preset.id;
+    for (const subj of SUBJECTS) {
+      state.weights[subj.id] = Number(preset.weights?.[subj.id]) || 0;
+    }
+    if (preset.enabledOverrides) {
+      for (const [k, v] of Object.entries(preset.enabledOverrides)) {
+        state.enabled[k] = Boolean(v);
+      }
+    }
+    if (typeof preset.borderPct === 'number') {
+      state.targetPct = preset.borderPct;
+      const targetInput = document.getElementById('targetPctInput');
+      if (targetInput) targetInput.value = preset.borderPct;
+    }
+
+    renderPresetSelect();
     renderSubjectRows();
     updateAllResults();
+    if (!skipToast) {
+      showToast(`「${preset.name}」の配点を適用しました`);
+    }
   }
 
   // --- Rendering UI ---
+  function renderPresetSelect() {
+    const select = document.getElementById('presetSelect');
+    const noteEl = document.getElementById('presetNote');
+    const deleteBtn = document.getElementById('deletePresetBtn');
+    if (!select) return;
+
+    select.innerHTML = '';
+
+    const builtinGroup = document.createElement('optgroup');
+    builtinGroup.label = '登録済み大学・標準テンプレート';
+    for (const p of BUILTIN_PRESETS) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name;
+      builtinGroup.appendChild(opt);
+    }
+    select.appendChild(builtinGroup);
+
+    if (state.customPresets.length > 0) {
+      const customGroup = document.createElement('optgroup');
+      customGroup.label = 'マイ保存プリセット';
+      for (const p of state.customPresets) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = `★ ${p.name}`;
+        customGroup.appendChild(opt);
+      }
+      select.appendChild(customGroup);
+    }
+
+    const customOpt = document.createElement('option');
+    customOpt.value = '__custom__';
+    customOpt.textContent = '（カスタム編集中）';
+    select.appendChild(customOpt);
+
+    const active = getAllPresets().find((p) => p.id === state.activePresetId);
+    select.value = active ? active.id : '__custom__';
+
+    if (noteEl) {
+      noteEl.textContent = active ? (active.totalNote || '') : '各科目の傾斜後満点を自由に編集しています';
+    }
+    if (deleteBtn) {
+      const isCustomSaved = state.customPresets.some((p) => p.id === state.activePresetId);
+      deleteBtn.classList.toggle('hidden', !isCustomSaved);
+    }
+  }
+
   function renderSubjectRows() {
     const tbody = document.getElementById('subjectTableBody');
     if (!tbody) return;
@@ -205,15 +296,14 @@
   }
 
   function updateAllResults() {
-    safeSetStorage(STORAGE_KEY_STATE, {
+    safeSetStorage(STORAGE_KEY_SCORES, {
       scores: state.scores,
-      enabled: state.enabled,
-      weights: state.weights,
-      targetPct: state.targetPct
+      enabled: state.enabled
     });
 
-    const res = calculate();
+    const res = calculateForWeights(state.weights);
 
+    // Update row readouts
     for (const d of res.details) {
       const ratioEl = document.getElementById(`ratio_${d.id}`);
       const wScoreEl = document.getElementById(`wscore_${d.id}`);
@@ -227,6 +317,7 @@
       }
     }
 
+    // Update Summary KPIs
     document.getElementById('rawTotalScore').textContent = fmtScore(res.rawSum);
     document.getElementById('rawTotalMax').textContent = `/ ${fmtScore(res.rawMax)} 点`;
     document.getElementById('rawPctValue').textContent = fmtPct(res.rawPct);
@@ -237,6 +328,7 @@
     document.getElementById('weightedPctValue').textContent = fmtPct(res.weightedPct);
     document.getElementById('weightedProgressBar').style.width = `${Math.min(res.weightedPct, 100)}%`;
 
+    // Diff badge
     const diffBadge = document.getElementById('diffPctBadge');
     const diffHint = document.getElementById('diffHintText');
     if (diffBadge && diffHint) {
@@ -244,7 +336,7 @@
       diffBadge.textContent = `${sign}${res.diffPct.toFixed(2)} pt`;
       if (res.diffPct > 0.05) {
         diffBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-sm font-bold bg-emerald-100 text-emerald-800';
-        diffHint.textContent = 'この傾斜配点は、あなたの得点バランスに有利に働いています。';
+        diffHint.textContent = 'この学部の傾斜配点は、あなたの得点バランスに有利に働いています。';
       } else if (res.diffPct < -0.05) {
         diffBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-sm font-bold bg-rose-100 text-rose-800';
         diffHint.textContent = '配点の高い科目を伸ばすと、傾斜後得点率が大きく改善します。';
@@ -254,8 +346,14 @@
       }
     }
 
+    // Target simulator
     updateTargetSimulator(res);
+
+    // Chart
     updateChart(res);
+
+    // Comparison Table (always keep synced)
+    renderComparisonTable();
   }
 
   function updateTargetSimulator(res) {
@@ -271,13 +369,13 @@
     if (targetGapEl) {
       if (res.weightedMax <= 0) {
         targetGapEl.textContent = '傾斜配点が0点のため算出できません';
-        targetGapEl.className = 'text-xs text-slate-500 mt-1 text-right';
+        targetGapEl.className = 'text-xs text-slate-500 mt-1';
       } else if (gapPoints <= 0) {
         targetGapEl.textContent = `目標達成済み（+${fmtScore(Math.abs(gapPoints))} 点の余裕）`;
-        targetGapEl.className = 'text-xs font-semibold text-emerald-700 mt-1 text-right';
+        targetGapEl.className = 'text-xs font-semibold text-emerald-700 mt-1';
       } else {
         targetGapEl.textContent = `目標まで傾斜後あと ${fmtScore(gapPoints)} 点必要`;
-        targetGapEl.className = 'text-xs font-semibold text-amber-700 mt-1 text-right';
+        targetGapEl.className = 'text-xs font-semibold text-amber-700 mt-1';
       }
     }
   }
@@ -374,8 +472,89 @@
     });
   }
 
+  // --- Comparison Table ---
+  function renderComparisonTable() {
+    const tbody = document.getElementById('compareTableBody');
+    if (!tbody) return;
+
+    const presets = getAllPresets();
+    const rows = presets.map((p) => {
+      const r = calculateForWeights(p.weights);
+      return { preset: p, result: r };
+    });
+
+    rows.sort((a, b) => state.compareSortDesc
+      ? b.result.weightedPct - a.result.weightedPct
+      : a.result.weightedPct - b.result.weightedPct
+    );
+
+    tbody.innerHTML = '';
+    for (const item of rows) {
+      const { preset, result } = item;
+      const isCurrent = preset.id === state.activePresetId;
+      const diffSign = result.diffPct > 0.005 ? '+' : '';
+      const diffClass = result.diffPct > 0.05
+        ? 'text-emerald-700 bg-emerald-50'
+        : result.diffPct < -0.05
+          ? 'text-rose-700 bg-rose-50'
+          : 'text-slate-600 bg-slate-100';
+
+      const tr = document.createElement('tr');
+      tr.className = `border-b border-slate-100 hover:bg-slate-50 transition-colors ${isCurrent ? 'bg-blue-50/50' : ''}`;
+      tr.innerHTML = `
+        <td class="py-3 px-4">
+          <div class="font-semibold text-sm text-slate-900">${preset.name}</div>
+          <div class="text-xs text-slate-500">${preset.totalNote || 'カスタム保存'}</div>
+        </td>
+        <td class="py-3 px-3 text-right font-mono text-sm font-semibold text-slate-800">
+          ${fmtScore(result.weightedSum)} <span class="text-xs font-normal text-slate-400">/ ${fmtScore(result.weightedMax)}</span>
+        </td>
+        <td class="py-3 px-3 text-right">
+          <span class="text-base font-bold text-indigo-700">${fmtPct(result.weightedPct)}%</span>
+        </td>
+        <td class="py-3 px-3 text-right">
+          <span class="inline-block px-2 py-0.5 rounded-full text-xs font-bold ${diffClass}">
+            ${diffSign}${result.diffPct.toFixed(2)} pt
+          </span>
+        </td>
+        <td class="py-3 px-4 text-right">
+          <button type="button" data-action="apply-from-compare" data-id="${preset.id}"
+            class="px-3 py-1.5 text-xs font-semibold rounded-lg border ${isCurrent ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}">
+            ${isCurrent ? '選択中' : 'この配点を開く'}
+          </button>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    }
+  }
+
   // --- Event Listeners ---
   function bindEvents() {
+    // Tab switching
+    document.querySelectorAll('[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetTab = btn.dataset.tab;
+        state.activeTab = targetTab;
+        document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === targetTab));
+        document.getElementById('panelSimulator').classList.toggle('hidden', targetTab !== 'simulator');
+        document.getElementById('panelCompare').classList.toggle('hidden', targetTab !== 'compare');
+        if (targetTab === 'compare') {
+          renderComparisonTable();
+        }
+      });
+    });
+
+    // Preset select
+    const presetSelect = document.getElementById('presetSelect');
+    if (presetSelect) {
+      presetSelect.addEventListener('change', (e) => {
+        if (e.target.value !== '__custom__') {
+          applyPreset(e.target.value, false);
+        }
+      });
+    }
+
+    // Subject table delegated input/change
     const tbody = document.getElementById('subjectTableBody');
     if (tbody) {
       tbody.addEventListener('input', (e) => {
@@ -400,6 +579,8 @@
           let val = parseFloat(el.value);
           if (Number.isNaN(val) || val < 0) val = 0;
           state.weights[id] = val;
+          state.activePresetId = '__custom__';
+          renderPresetSelect();
           updateAllResults();
         }
       });
@@ -415,20 +596,17 @@
       });
     }
 
+    // Target % input
     const targetInput = document.getElementById('targetPctInput');
     if (targetInput) {
       targetInput.addEventListener('input', (e) => {
         state.targetPct = parseFloat(e.target.value) || 0;
-        safeSetStorage(STORAGE_KEY_STATE, {
-          scores: state.scores,
-          enabled: state.enabled,
-          weights: state.weights,
-          targetPct: state.targetPct
-        });
-        updateTargetSimulator(calculate());
+        const res = calculateForWeights(state.weights);
+        updateTargetSimulator(res);
       });
     }
 
+    // Quick fill buttons
     document.getElementById('fillFullBtn')?.addEventListener('click', () => {
       for (const s of SUBJECTS) {
         if (state.enabled[s.id]) state.scores[s.id] = s.rawMax;
@@ -456,19 +634,76 @@
       showToast('素点を0点にリセットしました');
     });
 
-    document.getElementById('resetWeightsBtn')?.addEventListener('click', () => {
-      for (const s of SUBJECTS) {
-        state.weights[s.id] = state.enabled[s.id] ? s.rawMax : 0;
-      }
-      renderSubjectRows();
-      updateAllResults();
-      showToast('傾斜後満点を素点満点（等倍）に戻しました');
+    // Save custom preset modal
+    const modal = document.getElementById('saveModal');
+    document.getElementById('openSaveModalBtn')?.addEventListener('click', () => {
+      const input = document.getElementById('customPresetNameInput');
+      if (input) input.value = '';
+      modal?.classList.remove('hidden');
+      input?.focus();
     });
 
+    document.getElementById('closeSaveModalBtn')?.addEventListener('click', () => {
+      modal?.classList.add('hidden');
+    });
+
+    document.getElementById('confirmSavePresetBtn')?.addEventListener('click', () => {
+      const input = document.getElementById('customPresetNameInput');
+      const name = (input?.value || '').trim();
+      if (!name) {
+        showToast('学部・方式名を入力してください', 'warn');
+        return;
+      }
+      const totalW = Object.values(state.weights).reduce((a, b) => a + (Number(b) || 0), 0);
+      const newPreset = {
+        id: 'custom_' + Date.now(),
+        name,
+        category: 'マイ保存プリセット',
+        totalNote: `傾斜満点 ${fmtScore(totalW)}点`,
+        borderPct: state.targetPct,
+        weights: { ...state.weights }
+      };
+      state.customPresets.push(newPreset);
+      safeSetStorage(STORAGE_KEY_CUSTOM, state.customPresets);
+      modal?.classList.add('hidden');
+      applyPreset(newPreset.id, true);
+      showToast(`「${name}」を保存しました`);
+    });
+
+    // Delete custom preset
+    document.getElementById('deletePresetBtn')?.addEventListener('click', () => {
+      const idx = state.customPresets.findIndex((p) => p.id === state.activePresetId);
+      if (idx === -1) return;
+      const removedName = state.customPresets[idx].name;
+      state.customPresets.splice(idx, 1);
+      safeSetStorage(STORAGE_KEY_CUSTOM, state.customPresets);
+      applyPreset(BUILTIN_PRESETS[0].id, true);
+      showToast(`「${removedName}」を削除しました`);
+    });
+
+    // Compare tab sort & apply
+    document.getElementById('toggleSortBtn')?.addEventListener('click', () => {
+      state.compareSortDesc = !state.compareSortDesc;
+      const label = document.getElementById('sortLabel');
+      if (label) label.textContent = state.compareSortDesc ? '得点率 高い順' : '得点率 低い順';
+      renderComparisonTable();
+    });
+
+    document.getElementById('compareTableBody')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action="apply-from-compare"]');
+      if (!btn) return;
+      applyPreset(btn.dataset.id, false);
+      document.querySelector('[data-tab="simulator"]')?.click();
+    });
+
+    // Copy result summary
     document.getElementById('copySummaryBtn')?.addEventListener('click', () => {
-      const res = calculate();
+      const res = calculateForWeights(state.weights);
+      const active = getAllPresets().find((p) => p.id === state.activePresetId);
+      const presetName = active ? active.name : 'カスタム配点';
       const lines = [
         `【共通テスト 傾斜配点換算結果】`,
+        `志望学部: ${presetName}`,
         `共通テスト素点: ${fmtScore(res.rawSum)} / ${fmtScore(res.rawMax)} 点 (${fmtPct(res.rawPct)}%)`,
         `傾斜換算得点: ${fmtScore(res.weightedSum)} / ${fmtScore(res.weightedMax)} 点 (${fmtPct(res.weightedPct)}%)`,
         `素点との得点率差: ${res.diffPct >= 0 ? '+' : ''}${res.diffPct.toFixed(2)} pt`,
@@ -506,6 +741,7 @@
     ta.remove();
   }
 
+  // Boot
   window.addEventListener('DOMContentLoaded', () => {
     initState();
     bindEvents();
