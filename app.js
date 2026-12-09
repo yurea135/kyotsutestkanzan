@@ -1,26 +1,24 @@
-// 共通テスト 傾斜配点・得点率シミュレーター メインロジック
+// 共通テスト 傾斜配点・得点率シミュレーター（登録校比較・スマホ対応版）
 
 (function () {
   'use strict';
 
-  const STORAGE_KEY_SCORES = 'kyotsu_keisha_scores_v1';
-  const STORAGE_KEY_CUSTOM = 'kyotsu_keisha_custom_presets_v1';
-
+  const STORAGE_KEY_STATE = 'kyotsu_keisha_state_v3';
+  const STORAGE_KEY_SCHOOLS = 'kyotsu_keisha_schools_v1';
   const SUBJECTS = window.SUBJECT_DEFS;
-  const BUILTIN_PRESETS = window.BUILTIN_PRESETS;
 
   const state = {
     scores: {},
     enabled: {},
     weights: {},
-    activePresetId: BUILTIN_PRESETS[0].id,
-    targetPct: BUILTIN_PRESETS[0].borderPct || 85.0,
-    customPresets: [],
+    targetPct: 85.0,
+    schools: [],
     activeTab: 'simulator',
     compareSortDesc: true
   };
 
   let comparisonChart = null;
+  let schoolsChart = null;
 
   // --- Safe localStorage helpers ---
   function safeGetStorage(key) {
@@ -51,7 +49,7 @@
       : type === 'warn'
         ? 'bg-amber-600 text-white'
         : 'bg-slate-900 text-white';
-    toast.className = `toast-enter px-4 py-2.5 rounded-lg shadow-lg text-sm font-medium flex items-center gap-2 ${bgClass}`;
+    toast.className = `toast-enter px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 ${bgClass}`;
     toast.textContent = message;
     container.appendChild(toast);
     setTimeout(() => {
@@ -62,13 +60,6 @@
   }
 
   // --- Formatting helpers ---
-  function fmtNum(num, decimals) {
-    if (!Number.isFinite(num)) return '0';
-    const factor = Math.pow(10, decimals);
-    const rounded = Math.round(num * factor) / factor;
-    return decimals === 0 ? String(Math.round(rounded)) : rounded.toFixed(decimals).replace(/\.0+$/, (m) => decimals === 2 ? m : '');
-  }
-
   function fmtScore(num) {
     if (!Number.isFinite(num)) return '0';
     const rounded = Math.round(num * 100) / 100;
@@ -78,6 +69,15 @@
   function fmtPct(num) {
     if (!Number.isFinite(num)) return '0.00';
     return (Math.round(num * 100) / 100).toFixed(2);
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   // --- Core Calculation ---
@@ -106,7 +106,6 @@
         id: subj.id,
         name: subj.name,
         shortName: subj.shortName,
-        group: subj.group,
         enabled: isEnabled,
         rawScore,
         rawMax: subj.rawMax,
@@ -114,8 +113,7 @@
         weightMax: wMax,
         ratio,
         weightedScore: wScore,
-        weightedPct: wMax > 0 ? (wScore / wMax) * 100 : 0,
-        color: subj.color
+        weightedPct: wMax > 0 ? (wScore / wMax) * 100 : 0
       });
     }
 
@@ -137,187 +135,136 @@
 
   // --- Initialization ---
   function initState() {
-    const savedScores = safeGetStorage(STORAGE_KEY_SCORES);
-    const savedCustom = safeGetStorage(STORAGE_KEY_CUSTOM);
+    const saved = safeGetStorage(STORAGE_KEY_STATE);
+    const savedSchools = safeGetStorage(STORAGE_KEY_SCHOOLS);
 
-    if (Array.isArray(savedCustom)) {
-      state.customPresets = savedCustom;
+    if (Array.isArray(savedSchools)) {
+      state.schools = savedSchools;
     }
 
     for (const subj of SUBJECTS) {
-      state.scores[subj.id] = savedScores && typeof savedScores.scores?.[subj.id] === 'number'
-        ? savedScores.scores[subj.id]
+      state.scores[subj.id] = saved && typeof saved.scores?.[subj.id] === 'number'
+        ? saved.scores[subj.id]
         : subj.defaultScore;
-      state.enabled[subj.id] = savedScores && typeof savedScores.enabled?.[subj.id] === 'boolean'
-        ? savedScores.enabled[subj.id]
+      state.enabled[subj.id] = saved && typeof saved.enabled?.[subj.id] === 'boolean'
+        ? saved.enabled[subj.id]
         : subj.defaultEnabled;
+      state.weights[subj.id] = saved && typeof saved.weights?.[subj.id] === 'number'
+        ? saved.weights[subj.id]
+        : subj.defaultWeight;
     }
-
-    applyPreset(BUILTIN_PRESETS[0].id, true);
-  }
-
-  function getAllPresets() {
-    return [...BUILTIN_PRESETS, ...state.customPresets];
-  }
-
-  function applyPreset(presetId, skipToast) {
-    const preset = getAllPresets().find((p) => p.id === presetId);
-    if (!preset) return;
-
-    state.activePresetId = preset.id;
-    for (const subj of SUBJECTS) {
-      state.weights[subj.id] = Number(preset.weights?.[subj.id]) || 0;
+    if (saved && typeof saved.targetPct === 'number') {
+      state.targetPct = saved.targetPct;
     }
-    if (preset.enabledOverrides) {
-      for (const [k, v] of Object.entries(preset.enabledOverrides)) {
-        state.enabled[k] = Boolean(v);
-      }
-    }
-    if (typeof preset.borderPct === 'number') {
-      state.targetPct = preset.borderPct;
-      const targetInput = document.getElementById('targetPctInput');
-      if (targetInput) targetInput.value = preset.borderPct;
-    }
+    const targetInput = document.getElementById('targetPctInput');
+    if (targetInput) targetInput.value = state.targetPct;
 
-    renderPresetSelect();
     renderSubjectRows();
     updateAllResults();
-    if (!skipToast) {
-      showToast(`「${preset.name}」の配点を適用しました`);
-    }
   }
 
-  // --- Rendering UI ---
-  function renderPresetSelect() {
-    const select = document.getElementById('presetSelect');
-    const noteEl = document.getElementById('presetNote');
-    const deleteBtn = document.getElementById('deletePresetBtn');
-    if (!select) return;
-
-    select.innerHTML = '';
-
-    const builtinGroup = document.createElement('optgroup');
-    builtinGroup.label = '登録済み大学・標準テンプレート';
-    for (const p of BUILTIN_PRESETS) {
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = p.name;
-      builtinGroup.appendChild(opt);
-    }
-    select.appendChild(builtinGroup);
-
-    if (state.customPresets.length > 0) {
-      const customGroup = document.createElement('optgroup');
-      customGroup.label = 'マイ保存プリセット';
-      for (const p of state.customPresets) {
-        const opt = document.createElement('option');
-        opt.value = p.id;
-        opt.textContent = `★ ${p.name}`;
-        customGroup.appendChild(opt);
-      }
-      select.appendChild(customGroup);
-    }
-
-    const customOpt = document.createElement('option');
-    customOpt.value = '__custom__';
-    customOpt.textContent = '（カスタム編集中）';
-    select.appendChild(customOpt);
-
-    const active = getAllPresets().find((p) => p.id === state.activePresetId);
-    select.value = active ? active.id : '__custom__';
-
-    if (noteEl) {
-      noteEl.textContent = active ? (active.totalNote || '') : '各科目の傾斜後満点を自由に編集しています';
-    }
-    if (deleteBtn) {
-      const isCustomSaved = state.customPresets.some((p) => p.id === state.activePresetId);
-      deleteBtn.classList.toggle('hidden', !isCustomSaved);
-    }
-  }
-
+  // --- Rendering Subject Rows (Responsive Card on Mobile / Grid on Desktop) ---
   function renderSubjectRows() {
-    const tbody = document.getElementById('subjectTableBody');
-    if (!tbody) return;
-    tbody.innerHTML = '';
+    const listEl = document.getElementById('subjectList');
+    if (!listEl) return;
+    listEl.innerHTML = '';
 
     for (const subj of SUBJECTS) {
       const isEnabled = Boolean(state.enabled[subj.id]);
       const scoreVal = state.scores[subj.id] ?? 0;
       const weightVal = state.weights[subj.id] ?? 0;
 
-      const tr = document.createElement('tr');
-      tr.className = `border-b border-slate-100 transition-colors ${isEnabled ? 'bg-white' : 'bg-slate-50/70 opacity-65'}`;
-      tr.dataset.subjId = subj.id;
+      const row = document.createElement('div');
+      row.className = `p-3.5 sm:p-4 md:px-4 md:py-3 border-b border-slate-100 transition-colors ${isEnabled ? 'bg-white' : 'bg-slate-50/80 opacity-65'}`;
+      row.dataset.subjId = subj.id;
 
-      tr.innerHTML = `
-        <td class="py-2.5 pl-3 pr-2 align-middle">
-          <div class="flex items-center gap-2">
-            <input type="checkbox" id="chk_${subj.id}" data-action="toggle-enabled" data-id="${subj.id}"
-              ${isEnabled ? 'checked' : ''}
-              class="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-              title="共通テストの受験科目に含める">
-            <label for="chk_${subj.id}" class="cursor-pointer select-none">
-              <span class="block text-sm font-semibold text-slate-800 leading-tight">${subj.name}</span>
-              <span class="block text-[11px] text-slate-500">素点満点 ${subj.rawMax}点</span>
-            </label>
+      row.innerHTML = `
+        <div class="flex flex-col md:grid md:grid-cols-12 md:items-center gap-3 md:gap-2">
+          <!-- Subject Name + Mobile Weighted Result -->
+          <div class="md:col-span-4 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <input type="checkbox" id="chk_${subj.id}" data-action="toggle-enabled" data-id="${subj.id}"
+                ${isEnabled ? 'checked' : ''}
+                class="w-5 h-5 md:w-4 md:h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
+                title="共通テストの受験科目に含める">
+              <label for="chk_${subj.id}" class="cursor-pointer select-none min-w-0">
+                <span class="block text-sm font-bold text-slate-800 truncate">${subj.name}</span>
+                <span class="block text-[11px] text-slate-500">素点満点 ${subj.rawMax}点</span>
+              </label>
+            </div>
+            <!-- Mobile-only quick weighted score badge -->
+            <div class="md:hidden text-right shrink-0">
+              <span id="wscore_mob_${subj.id}" class="text-base font-extrabold text-indigo-700">0</span>
+              <span id="wpct_mob_${subj.id}" class="text-[11px] text-slate-500 ml-1">(0.0%)</span>
+            </div>
           </div>
-        </td>
-        <td class="py-2.5 px-2 align-middle">
-          <div class="flex items-center gap-2">
+
+          <!-- Raw Score Slider + Number Input -->
+          <div class="md:col-span-4 flex items-center gap-2.5">
+            <span class="md:hidden text-xs font-semibold text-slate-500 w-14 shrink-0">素点</span>
             <input type="range" id="range_${subj.id}" min="0" max="${subj.rawMax}" step="1" value="${scoreVal}"
               data-action="score-range" data-id="${subj.id}" ${isEnabled ? '' : 'disabled'}
-              class="score-slider w-20 sm:w-28 hidden sm:block">
-            <div class="flex items-center gap-1">
+              class="score-slider flex-1 min-w-0">
+            <div class="flex items-center gap-1 shrink-0">
               <input type="number" id="num_${subj.id}" min="0" max="${subj.rawMax}" step="1" value="${scoreVal}"
-                data-action="score-num" data-id="${subj.id}" ${isEnabled ? '' : 'disabled'}
-                class="no-spinner w-16 px-2 py-1.5 text-right text-sm font-semibold border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-slate-100">
+                inputmode="numeric" data-action="score-num" data-id="${subj.id}" ${isEnabled ? '' : 'disabled'}
+                class="no-spinner w-16 min-h-[42px] md:min-h-[36px] px-2 py-1 text-right text-base md:text-sm font-bold border border-slate-300 rounded-xl md:rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100">
               <span class="text-xs text-slate-400">/${subj.rawMax}</span>
             </div>
           </div>
-        </td>
-        <td class="py-2.5 px-2 align-middle">
-          <div class="flex items-center gap-1">
-            <input type="number" id="weight_${subj.id}" min="0" max="2000" step="0.5" value="${weightVal}"
-              data-action="weight-num" data-id="${subj.id}"
-              class="no-spinner w-16 sm:w-20 px-2 py-1.5 text-right text-sm font-semibold border border-indigo-200 bg-indigo-50/40 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
-            <span class="text-xs text-slate-400">点</span>
+
+          <!-- Weighted Max Input + Ratio + Desktop Output -->
+          <div class="md:col-span-4 flex items-center justify-between md:grid md:grid-cols-12 md:items-center gap-2">
+            <div class="md:col-span-6 flex items-center gap-2 flex-1">
+              <span class="md:hidden text-xs font-semibold text-indigo-700 w-14 shrink-0">傾斜満点</span>
+              <div class="flex items-center gap-1">
+                <input type="number" id="weight_${subj.id}" min="0" max="2000" step="0.5" value="${weightVal}"
+                  inputmode="decimal" data-action="weight-num" data-id="${subj.id}"
+                  class="no-spinner w-20 md:w-16 min-h-[42px] md:min-h-[36px] px-2 py-1 text-right text-base md:text-sm font-bold border border-indigo-200 bg-indigo-50/50 rounded-xl md:rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <span class="text-xs text-slate-500">点</span>
+              </div>
+            </div>
+            <div class="md:col-span-3 text-right">
+              <span id="ratio_${subj.id}" class="text-xs font-mono text-slate-500 bg-slate-100 md:bg-transparent px-2 py-1 md:p-0 rounded-md">×0.000</span>
+            </div>
+            <div class="hidden md:block md:col-span-3 text-right">
+              <div id="wscore_${subj.id}" class="text-sm font-bold text-indigo-700">0</div>
+              <div id="wpct_${subj.id}" class="text-[11px] text-slate-400">0.0%</div>
+            </div>
           </div>
-        </td>
-        <td class="py-2.5 px-2 text-right align-middle hidden md:table-cell">
-          <span id="ratio_${subj.id}" class="text-xs font-mono text-slate-500">×0.000</span>
-        </td>
-        <td class="py-2.5 pl-2 pr-3 text-right align-middle">
-          <div id="wscore_${subj.id}" class="text-sm font-bold text-indigo-700">0</div>
-          <div id="wpct_${subj.id}" class="text-[11px] text-slate-400">0.0%</div>
-        </td>
+        </div>
       `;
-      tbody.appendChild(tr);
+      listEl.appendChild(row);
     }
   }
 
   function updateAllResults() {
-    safeSetStorage(STORAGE_KEY_SCORES, {
+    safeSetStorage(STORAGE_KEY_STATE, {
       scores: state.scores,
-      enabled: state.enabled
+      enabled: state.enabled,
+      weights: state.weights,
+      targetPct: state.targetPct
     });
 
     const res = calculateForWeights(state.weights);
 
-    // Update row readouts
     for (const d of res.details) {
       const ratioEl = document.getElementById(`ratio_${d.id}`);
       const wScoreEl = document.getElementById(`wscore_${d.id}`);
       const wPctEl = document.getElementById(`wpct_${d.id}`);
+      const wScoreMobEl = document.getElementById(`wscore_mob_${d.id}`);
+      const wPctMobEl = document.getElementById(`wpct_mob_${d.id}`);
+
+      const scoreStr = fmtScore(d.weightedScore);
+      const pctStr = d.weightMax > 0 ? `${d.weightedPct.toFixed(1)}%` : '配点なし';
+
       if (ratioEl) ratioEl.textContent = `×${d.ratio.toFixed(3)}`;
-      if (wScoreEl) wScoreEl.textContent = fmtScore(d.weightedScore);
-      if (wPctEl) {
-        wPctEl.textContent = d.weightMax > 0
-          ? `${d.weightedPct.toFixed(1)}%`
-          : '配点なし';
-      }
+      if (wScoreEl) wScoreEl.textContent = scoreStr;
+      if (wPctEl) wPctEl.textContent = pctStr;
+      if (wScoreMobEl) wScoreMobEl.textContent = `${scoreStr}点`;
+      if (wPctMobEl) wPctMobEl.textContent = `(${pctStr})`;
     }
 
-    // Update Summary KPIs
     document.getElementById('rawTotalScore').textContent = fmtScore(res.rawSum);
     document.getElementById('rawTotalMax').textContent = `/ ${fmtScore(res.rawMax)} 点`;
     document.getElementById('rawPctValue').textContent = fmtPct(res.rawPct);
@@ -328,7 +275,18 @@
     document.getElementById('weightedPctValue').textContent = fmtPct(res.weightedPct);
     document.getElementById('weightedProgressBar').style.width = `${Math.min(res.weightedPct, 100)}%`;
 
-    // Diff badge
+    // Mobile sticky footer bar
+    const mobRaw = document.getElementById('stickyRawPct');
+    const mobWeighted = document.getElementById('stickyWeightedPct');
+    const mobWeightedScore = document.getElementById('stickyWeightedScore');
+    if (mobRaw) mobRaw.textContent = `${fmtPct(res.rawPct)}%`;
+    if (mobWeighted) mobWeighted.textContent = `${fmtPct(res.weightedPct)}%`;
+    if (mobWeightedScore) mobWeightedScore.textContent = `${fmtScore(res.weightedSum)}/${fmtScore(res.weightedMax)}`;
+
+    // School count badge
+    const badge = document.getElementById('schoolCountBadge');
+    if (badge) badge.textContent = String(state.schools.length);
+
     const diffBadge = document.getElementById('diffPctBadge');
     const diffHint = document.getElementById('diffHintText');
     if (diffBadge && diffHint) {
@@ -336,7 +294,7 @@
       diffBadge.textContent = `${sign}${res.diffPct.toFixed(2)} pt`;
       if (res.diffPct > 0.05) {
         diffBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-sm font-bold bg-emerald-100 text-emerald-800';
-        diffHint.textContent = 'この学部の傾斜配点は、あなたの得点バランスに有利に働いています。';
+        diffHint.textContent = 'この傾斜配点は、あなたの得点バランスに有利に働いています。';
       } else if (res.diffPct < -0.05) {
         diffBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-sm font-bold bg-rose-100 text-rose-800';
         diffHint.textContent = '配点の高い科目を伸ばすと、傾斜後得点率が大きく改善します。';
@@ -346,14 +304,11 @@
       }
     }
 
-    // Target simulator
     updateTargetSimulator(res);
-
-    // Chart
     updateChart(res);
-
-    // Comparison Table (always keep synced)
-    renderComparisonTable();
+    if (state.activeTab === 'compare') {
+      renderSchoolComparison();
+    }
   }
 
   function updateTargetSimulator(res) {
@@ -369,18 +324,18 @@
     if (targetGapEl) {
       if (res.weightedMax <= 0) {
         targetGapEl.textContent = '傾斜配点が0点のため算出できません';
-        targetGapEl.className = 'text-xs text-slate-500 mt-1';
+        targetGapEl.className = 'text-xs text-slate-500 mt-1 text-right';
       } else if (gapPoints <= 0) {
         targetGapEl.textContent = `目標達成済み（+${fmtScore(Math.abs(gapPoints))} 点の余裕）`;
-        targetGapEl.className = 'text-xs font-semibold text-emerald-700 mt-1';
+        targetGapEl.className = 'text-xs font-semibold text-emerald-700 mt-1 text-right';
       } else {
         targetGapEl.textContent = `目標まで傾斜後あと ${fmtScore(gapPoints)} 点必要`;
-        targetGapEl.className = 'text-xs font-semibold text-amber-700 mt-1';
+        targetGapEl.className = 'text-xs font-semibold text-amber-700 mt-1 text-right';
       }
     }
   }
 
-  // --- Chart.js Rendering ---
+  // --- Subject Chart ---
   function updateChart(res) {
     const canvas = document.getElementById('subjectChart');
     if (!canvas || typeof window.Chart === 'undefined') return;
@@ -430,23 +385,15 @@
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        interaction: {
-          mode: 'index',
-          intersect: false
-        },
+        interaction: { mode: 'index', intersect: false },
         plugins: {
           legend: {
             position: 'top',
-            labels: {
-              boxWidth: 12,
-              font: { size: 12 }
-            }
+            labels: { boxWidth: 12, font: { size: 11 } }
           },
           tooltip: {
             callbacks: {
-              label: function (context) {
-                return `${context.dataset.label}: ${context.parsed.y}%`;
-              }
+              label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y}%`
             }
           }
         },
@@ -472,15 +419,31 @@
     });
   }
 
-  // --- Comparison Table ---
-  function renderComparisonTable() {
-    const tbody = document.getElementById('compareTableBody');
-    if (!tbody) return;
+  // --- Registered Schools Comparison ---
+  function renderSchoolComparison() {
+    const emptyEl = document.getElementById('compareEmptyState');
+    const contentEl = document.getElementById('compareContent');
+    const listEl = document.getElementById('compareSchoolList');
+    const rawRefEl = document.getElementById('compareRawRef');
+    if (!emptyEl || !contentEl || !listEl) return;
 
-    const presets = getAllPresets();
-    const rows = presets.map((p) => {
-      const r = calculateForWeights(p.weights);
-      return { preset: p, result: r };
+    const currentRaw = calculateForWeights(state.weights);
+    if (rawRefEl) {
+      rawRefEl.textContent = `${fmtScore(currentRaw.rawSum)} / ${fmtScore(currentRaw.rawMax)} 点 (${fmtPct(currentRaw.rawPct)}%)`;
+    }
+
+    if (state.schools.length === 0) {
+      emptyEl.classList.remove('hidden');
+      contentEl.classList.add('hidden');
+      return;
+    }
+
+    emptyEl.classList.add('hidden');
+    contentEl.classList.remove('hidden');
+
+    const rows = state.schools.map((school) => {
+      const r = calculateForWeights(school.weights || {});
+      return { school, result: r };
     });
 
     rows.sort((a, b) => state.compareSortDesc
@@ -488,76 +451,183 @@
       : a.result.weightedPct - b.result.weightedPct
     );
 
-    tbody.innerHTML = '';
+    listEl.innerHTML = '';
     for (const item of rows) {
-      const { preset, result } = item;
-      const isCurrent = preset.id === state.activePresetId;
+      const { school, result } = item;
       const diffSign = result.diffPct > 0.005 ? '+' : '';
       const diffClass = result.diffPct > 0.05
-        ? 'text-emerald-700 bg-emerald-50'
+        ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
         : result.diffPct < -0.05
-          ? 'text-rose-700 bg-rose-50'
-          : 'text-slate-600 bg-slate-100';
+          ? 'text-rose-700 bg-rose-50 border-rose-200'
+          : 'text-slate-600 bg-slate-100 border-slate-200';
 
-      const tr = document.createElement('tr');
-      tr.className = `border-b border-slate-100 hover:bg-slate-50 transition-colors ${isCurrent ? 'bg-blue-50/50' : ''}`;
-      tr.innerHTML = `
-        <td class="py-3 px-4">
-          <div class="font-semibold text-sm text-slate-900">${preset.name}</div>
-          <div class="text-xs text-slate-500">${preset.totalNote || 'カスタム保存'}</div>
-        </td>
-        <td class="py-3 px-3 text-right font-mono text-sm font-semibold text-slate-800">
-          ${fmtScore(result.weightedSum)} <span class="text-xs font-normal text-slate-400">/ ${fmtScore(result.weightedMax)}</span>
-        </td>
-        <td class="py-3 px-3 text-right">
-          <span class="text-base font-bold text-indigo-700">${fmtPct(result.weightedPct)}%</span>
-        </td>
-        <td class="py-3 px-3 text-right">
-          <span class="inline-block px-2 py-0.5 rounded-full text-xs font-bold ${diffClass}">
-            ${diffSign}${result.diffPct.toFixed(2)} pt
-          </span>
-        </td>
-        <td class="py-3 px-4 text-right">
-          <button type="button" data-action="apply-from-compare" data-id="${preset.id}"
-            class="px-3 py-1.5 text-xs font-semibold rounded-lg border ${isCurrent ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}">
-            ${isCurrent ? '選択中' : 'この配点を開く'}
-          </button>
-        </td>
+      let targetBadgeHtml = '';
+      if (typeof school.targetPct === 'number' && school.targetPct > 0 && result.weightedMax > 0) {
+        const targetPts = (result.weightedMax * school.targetPct) / 100;
+        const gap = result.weightedSum - targetPts;
+        if (gap >= 0) {
+          targetBadgeHtml = `<span class="text-xs font-semibold text-emerald-700">目標${school.targetPct}% 達成 (+${fmtScore(gap)}点)</span>`;
+        } else {
+          targetBadgeHtml = `<span class="text-xs font-semibold text-amber-700">目標${school.targetPct}% まであと ${fmtScore(Math.abs(gap))}点</span>`;
+        }
+      }
+
+      const card = document.createElement('div');
+      card.className = 'p-4 border-b border-slate-100 hover:bg-slate-50/80 transition-colors';
+      card.innerHTML = `
+        <div class="flex flex-col md:grid md:grid-cols-12 md:items-center gap-3">
+          <div class="md:col-span-4 min-w-0">
+            <div class="font-bold text-base md:text-sm text-slate-900 truncate">${escapeHtml(school.name)}</div>
+            <div class="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span>傾斜満点 ${fmtScore(result.weightedMax)}点</span>
+              ${targetBadgeHtml}
+            </div>
+          </div>
+
+          <div class="md:col-span-4 flex items-center justify-between md:justify-end gap-4 bg-slate-50 md:bg-transparent p-3 md:p-0 rounded-xl">
+            <div class="text-left md:text-right">
+              <div class="text-[11px] text-slate-500 md:hidden">傾斜後得点</div>
+              <div class="font-mono text-sm font-bold text-slate-800">
+                ${fmtScore(result.weightedSum)} <span class="text-xs font-normal text-slate-400">/ ${fmtScore(result.weightedMax)}</span>
+              </div>
+            </div>
+            <div class="text-right">
+              <div class="text-[11px] text-slate-500 md:hidden">傾斜後得点率</div>
+              <div class="text-xl md:text-lg font-extrabold text-indigo-700">${fmtPct(result.weightedPct)}%</div>
+            </div>
+          </div>
+
+          <div class="md:col-span-4 flex items-center justify-between md:justify-end gap-2">
+            <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border ${diffClass}">
+              素点差 ${diffSign}${result.diffPct.toFixed(2)} pt
+            </span>
+            <div class="flex items-center gap-1.5">
+              <button type="button" data-action="load-school" data-id="${escapeHtml(school.id)}"
+                class="px-3 py-2 md:py-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100">
+                編集
+              </button>
+              <button type="button" data-action="delete-school" data-id="${escapeHtml(school.id)}"
+                class="px-3 py-2 md:py-1.5 text-xs font-semibold rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100">
+                削除
+              </button>
+            </div>
+          </div>
+        </div>
       `;
-      tbody.appendChild(tr);
+      listEl.appendChild(card);
     }
+
+    updateSchoolsChart(rows);
+  }
+
+  function updateSchoolsChart(rows) {
+    const canvas = document.getElementById('schoolsChart');
+    if (!canvas || typeof window.Chart === 'undefined') return;
+
+    const labels = rows.map((r) => r.school.name.length > 14 ? r.school.name.slice(0, 14) + '…' : r.school.name);
+    const pcts = rows.map((r) => Number(r.result.weightedPct.toFixed(2)));
+    const rawPct = rows.length > 0 ? Number(rows[0].result.rawPct.toFixed(2)) : 0;
+
+    if (schoolsChart) {
+      schoolsChart.data.labels = labels;
+      schoolsChart.data.datasets[0].data = pcts;
+      schoolsChart.data.datasets[1].data = labels.map(() => rawPct);
+      schoolsChart.update();
+      return;
+    }
+
+    const ctx = canvas.getContext('2d');
+    schoolsChart = new window.Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [
+          {
+            label: '傾斜後得点率 (%)',
+            data: pcts,
+            backgroundColor: 'rgba(79, 70, 229, 0.82)',
+            borderColor: 'rgba(67, 56, 202, 1)',
+            borderWidth: 1,
+            borderRadius: 6
+          },
+          {
+            label: '共通テスト素点率 (%)',
+            data: labels.map(() => rawPct),
+            type: 'line',
+            borderColor: 'rgba(37, 99, 235, 0.9)',
+            borderDash: [5, 4],
+            borderWidth: 2,
+            pointRadius: 0,
+            fill: false
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        indexAxis: 'y',
+        scales: {
+          x: {
+            min: 0,
+            max: 100,
+            title: { display: true, text: '得点率 (%)' }
+          }
+        },
+        plugins: {
+          legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } }
+        }
+      }
+    });
+  }
+
+  // --- Modal Helpers ---
+  function openRegisterModal() {
+    const modal = document.getElementById('registerModal');
+    const nameInput = document.getElementById('schoolNameInput');
+    const targetInput = document.getElementById('schoolTargetInput');
+    if (nameInput) nameInput.value = '';
+    if (targetInput) targetInput.value = state.targetPct || 85;
+    modal?.classList.remove('hidden');
+    setTimeout(() => nameInput?.focus(), 60);
+  }
+
+  function closeRegisterModal() {
+    document.getElementById('registerModal')?.classList.add('hidden');
+  }
+
+  function switchTab(tabName) {
+    state.activeTab = tabName;
+    document.querySelectorAll('[data-tab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === tabName);
+      if (b.dataset.tab !== tabName) {
+        b.classList.add('text-slate-300');
+      } else {
+        b.classList.remove('text-slate-300');
+      }
+    });
+    document.getElementById('panelSimulator')?.classList.toggle('hidden', tabName !== 'simulator');
+    document.getElementById('panelCompare')?.classList.toggle('hidden', tabName !== 'compare');
+    if (tabName === 'compare') {
+      renderSchoolComparison();
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   // --- Event Listeners ---
   function bindEvents() {
     // Tab switching
     document.querySelectorAll('[data-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const targetTab = btn.dataset.tab;
-        state.activeTab = targetTab;
-        document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === targetTab));
-        document.getElementById('panelSimulator').classList.toggle('hidden', targetTab !== 'simulator');
-        document.getElementById('panelCompare').classList.toggle('hidden', targetTab !== 'compare');
-        if (targetTab === 'compare') {
-          renderComparisonTable();
-        }
-      });
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    // Preset select
-    const presetSelect = document.getElementById('presetSelect');
-    if (presetSelect) {
-      presetSelect.addEventListener('change', (e) => {
-        if (e.target.value !== '__custom__') {
-          applyPreset(e.target.value, false);
-        }
-      });
-    }
+    document.getElementById('goToSimulatorBtn')?.addEventListener('click', () => {
+      switchTab('simulator');
+    });
 
-    // Subject table delegated input/change
-    const tbody = document.getElementById('subjectTableBody');
-    if (tbody) {
-      tbody.addEventListener('input', (e) => {
+    // Subject inputs
+    const listEl = document.getElementById('subjectList');
+    if (listEl) {
+      listEl.addEventListener('input', (e) => {
         const el = e.target;
         const action = el.dataset.action;
         const id = el.dataset.id;
@@ -579,13 +649,11 @@
           let val = parseFloat(el.value);
           if (Number.isNaN(val) || val < 0) val = 0;
           state.weights[id] = val;
-          state.activePresetId = '__custom__';
-          renderPresetSelect();
           updateAllResults();
         }
       });
 
-      tbody.addEventListener('change', (e) => {
+      listEl.addEventListener('change', (e) => {
         const el = e.target;
         if (el.dataset.action === 'toggle-enabled') {
           const id = el.dataset.id;
@@ -597,14 +665,16 @@
     }
 
     // Target % input
-    const targetInput = document.getElementById('targetPctInput');
-    if (targetInput) {
-      targetInput.addEventListener('input', (e) => {
-        state.targetPct = parseFloat(e.target.value) || 0;
-        const res = calculateForWeights(state.weights);
-        updateTargetSimulator(res);
+    document.getElementById('targetPctInput')?.addEventListener('input', (e) => {
+      state.targetPct = parseFloat(e.target.value) || 0;
+      safeSetStorage(STORAGE_KEY_STATE, {
+        scores: state.scores,
+        enabled: state.enabled,
+        weights: state.weights,
+        targetPct: state.targetPct
       });
-    }
+      updateTargetSimulator(calculateForWeights(state.weights));
+    });
 
     // Quick fill buttons
     document.getElementById('fillFullBtn')?.addEventListener('click', () => {
@@ -634,76 +704,89 @@
       showToast('素点を0点にリセットしました');
     });
 
-    // Save custom preset modal
-    const modal = document.getElementById('saveModal');
-    document.getElementById('openSaveModalBtn')?.addEventListener('click', () => {
-      const input = document.getElementById('customPresetNameInput');
-      if (input) input.value = '';
-      modal?.classList.remove('hidden');
-      input?.focus();
+    document.getElementById('resetWeightsBtn')?.addEventListener('click', () => {
+      for (const s of SUBJECTS) {
+        state.weights[s.id] = state.enabled[s.id] ? s.rawMax : 0;
+      }
+      renderSubjectRows();
+      updateAllResults();
+      showToast('傾斜後満点を素点満点（等倍）に戻しました');
     });
 
-    document.getElementById('closeSaveModalBtn')?.addEventListener('click', () => {
-      modal?.classList.add('hidden');
-    });
+    // Register school buttons (header/toolbar + sticky mobile bar)
+    document.getElementById('openRegisterBtn')?.addEventListener('click', openRegisterModal);
+    document.getElementById('stickyRegisterBtn')?.addEventListener('click', openRegisterModal);
+    document.getElementById('closeRegisterModalBtn')?.addEventListener('click', closeRegisterModal);
 
-    document.getElementById('confirmSavePresetBtn')?.addEventListener('click', () => {
-      const input = document.getElementById('customPresetNameInput');
-      const name = (input?.value || '').trim();
+    document.getElementById('confirmRegisterBtn')?.addEventListener('click', () => {
+      const nameInput = document.getElementById('schoolNameInput');
+      const targetInput = document.getElementById('schoolTargetInput');
+      const name = (nameInput?.value || '').trim();
       if (!name) {
-        showToast('学部・方式名を入力してください', 'warn');
+        showToast('学校・学部名を入力してください', 'warn');
+        nameInput?.focus();
         return;
       }
-      const totalW = Object.values(state.weights).reduce((a, b) => a + (Number(b) || 0), 0);
-      const newPreset = {
-        id: 'custom_' + Date.now(),
+      const tPct = parseFloat(targetInput?.value);
+      const newSchool = {
+        id: 'sch_' + Date.now(),
         name,
-        category: 'マイ保存プリセット',
-        totalNote: `傾斜満点 ${fmtScore(totalW)}点`,
-        borderPct: state.targetPct,
+        targetPct: Number.isFinite(tPct) && tPct > 0 ? tPct : null,
         weights: { ...state.weights }
       };
-      state.customPresets.push(newPreset);
-      safeSetStorage(STORAGE_KEY_CUSTOM, state.customPresets);
-      modal?.classList.add('hidden');
-      applyPreset(newPreset.id, true);
-      showToast(`「${name}」を保存しました`);
+      state.schools.push(newSchool);
+      safeSetStorage(STORAGE_KEY_SCHOOLS, state.schools);
+      closeRegisterModal();
+      updateAllResults();
+      showToast(`「${name}」を登録しました`);
     });
 
-    // Delete custom preset
-    document.getElementById('deletePresetBtn')?.addEventListener('click', () => {
-      const idx = state.customPresets.findIndex((p) => p.id === state.activePresetId);
-      if (idx === -1) return;
-      const removedName = state.customPresets[idx].name;
-      state.customPresets.splice(idx, 1);
-      safeSetStorage(STORAGE_KEY_CUSTOM, state.customPresets);
-      applyPreset(BUILTIN_PRESETS[0].id, true);
-      showToast(`「${removedName}」を削除しました`);
-    });
-
-    // Compare tab sort & apply
+    // Compare actions
     document.getElementById('toggleSortBtn')?.addEventListener('click', () => {
       state.compareSortDesc = !state.compareSortDesc;
       const label = document.getElementById('sortLabel');
       if (label) label.textContent = state.compareSortDesc ? '得点率 高い順' : '得点率 低い順';
-      renderComparisonTable();
+      renderSchoolComparison();
     });
 
-    document.getElementById('compareTableBody')?.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-action="apply-from-compare"]');
+    document.getElementById('compareSchoolList')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action]');
       if (!btn) return;
-      applyPreset(btn.dataset.id, false);
-      document.querySelector('[data-tab="simulator"]')?.click();
+      const action = btn.dataset.action;
+      const id = btn.dataset.id;
+
+      if (action === 'load-school') {
+        const school = state.schools.find((s) => s.id === id);
+        if (!school) return;
+        for (const subj of SUBJECTS) {
+          state.weights[subj.id] = Number(school.weights?.[subj.id]) || 0;
+        }
+        if (typeof school.targetPct === 'number') {
+          state.targetPct = school.targetPct;
+          const ti = document.getElementById('targetPctInput');
+          if (ti) ti.value = school.targetPct;
+        }
+        renderSubjectRows();
+        updateAllResults();
+        switchTab('simulator');
+        showToast(`「${school.name}」の配点を読み込みました`);
+      } else if (action === 'delete-school') {
+        const idx = state.schools.findIndex((s) => s.id === id);
+        if (idx === -1) return;
+        const removed = state.schools[idx].name;
+        state.schools.splice(idx, 1);
+        safeSetStorage(STORAGE_KEY_SCHOOLS, state.schools);
+        updateAllResults();
+        renderSchoolComparison();
+        showToast(`「${removed}」を削除しました`);
+      }
     });
 
     // Copy result summary
     document.getElementById('copySummaryBtn')?.addEventListener('click', () => {
       const res = calculateForWeights(state.weights);
-      const active = getAllPresets().find((p) => p.id === state.activePresetId);
-      const presetName = active ? active.name : 'カスタム配点';
       const lines = [
         `【共通テスト 傾斜配点換算結果】`,
-        `志望学部: ${presetName}`,
         `共通テスト素点: ${fmtScore(res.rawSum)} / ${fmtScore(res.rawMax)} 点 (${fmtPct(res.rawPct)}%)`,
         `傾斜換算得点: ${fmtScore(res.weightedSum)} / ${fmtScore(res.weightedMax)} 点 (${fmtPct(res.weightedPct)}%)`,
         `素点との得点率差: ${res.diffPct >= 0 ? '+' : ''}${res.diffPct.toFixed(2)} pt`,
@@ -741,7 +824,6 @@
     ta.remove();
   }
 
-  // Boot
   window.addEventListener('DOMContentLoaded', () => {
     initState();
     bindEvents();

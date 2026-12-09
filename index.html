@@ -4,94 +4,103 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>共通テスト 傾斜配点・得点率シミュレーター</title>
-  <meta name="description" content="大学入学共通テストの素点を入力し、志望学部の傾斜配点への換算点数と共通テスト素点・傾斜後の得点率をリアルタイムで算出するWebツールです。">
+  <meta name="description" content="大学入学共通テストの素点を入力し、志望学部の傾斜配点への換算点数と共通テスト素点・傾斜後の得点率を算出し、登録した複数校を比較できるWebツールです。">
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
-<body class="min-h-screen flex flex-col">
+<body class="min-h-screen flex flex-col pb-20 md:pb-0">
   <!-- Header -->
   <header class="bg-slate-900 text-white shadow-sm no-print">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-      <div>
-        <div class="flex items-center gap-2">
-          <span class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600 text-white font-bold text-sm">共</span>
-          <h1 class="text-lg sm:text-xl font-bold tracking-tight">共通テスト 傾斜配点・得点率シミュレーター</h1>
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600 text-white font-bold text-sm shrink-0">共</span>
+            <h1 class="text-base sm:text-xl font-bold tracking-tight">共通テスト 傾斜配点シミュレーター</h1>
+          </div>
+          <p class="text-[11px] sm:text-xs text-slate-300 mt-0.5 hidden sm:block">素点得点率・傾斜後得点率の算出と、登録した志望校の比較</p>
         </div>
-        <p class="text-xs text-slate-300 mt-1">新課程（6教科8科目・情報Ⅰ対応）の素点得点率と学部別の傾斜換算得点率をリアルタイム算出</p>
       </div>
-      <div class="flex items-center gap-2 bg-slate-800 p-1 rounded-xl self-start sm:self-auto">
-        <button type="button" data-tab="simulator" class="tab-btn active px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold">
-          傾斜計算・入力
-        </button>
-        <button type="button" data-tab="compare" class="tab-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-300 hover:text-white">
-          志望校一括比較
+
+      <div class="flex items-center justify-between sm:justify-end gap-2">
+        <div class="flex items-center gap-1 bg-slate-800 p-1 rounded-xl">
+          <button type="button" data-tab="simulator" class="tab-btn active px-3.5 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold">
+            計算・入力
+          </button>
+          <button type="button" data-tab="compare" class="tab-btn px-3.5 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-300 hover:text-white flex items-center gap-1.5">
+            <span>登録校を比較</span>
+            <span id="schoolCountBadge" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold bg-slate-700 text-white">0</span>
+          </button>
+        </div>
+        <button type="button" id="copySummaryBtn" class="px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-slate-800 border border-slate-700 text-slate-100 hover:bg-slate-700 transition-colors">
+          結果コピー
         </button>
       </div>
     </div>
   </header>
 
-  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+  <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6">
     <!-- Simulator Panel -->
-    <section id="panelSimulator" class="space-y-6">
+    <section id="panelSimulator" class="space-y-5">
       <!-- Top KPI Summary Cards -->
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
         <!-- Raw Score Card -->
-        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">共通テスト 素点</span>
-            <span class="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-blue-50 text-blue-700">受験科目合計</span>
+        <div class="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-5 shadow-sm">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[11px] sm:text-xs font-semibold text-slate-500">共通テスト 素点</span>
+            <span class="hidden sm:inline-block px-2 py-0.5 text-[11px] font-semibold rounded-full bg-blue-50 text-blue-700">受験科目合計</span>
           </div>
-          <div class="mt-2 flex items-baseline justify-between gap-2">
+          <div class="mt-1.5 sm:mt-2 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
             <div>
-              <span id="rawTotalScore" class="text-3xl font-extrabold text-slate-900">0</span>
-              <span id="rawTotalMax" class="text-sm font-medium text-slate-500 ml-1">/ 1000 点</span>
+              <span id="rawTotalScore" class="text-xl sm:text-3xl font-extrabold text-slate-900">0</span>
+              <span id="rawTotalMax" class="text-[11px] sm:text-sm font-medium text-slate-500 ml-0.5">/ 1000 点</span>
             </div>
-            <div class="text-right">
-              <span id="rawPctValue" class="text-2xl font-extrabold text-blue-600">0.00</span>
-              <span class="text-sm font-bold text-blue-600">%</span>
+            <div>
+              <span id="rawPctValue" class="text-2xl sm:text-2xl font-extrabold text-blue-600">0.00</span>
+              <span class="text-xs sm:text-sm font-bold text-blue-600">%</span>
             </div>
           </div>
-          <div class="mt-3 w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+          <div class="mt-2.5 w-full bg-slate-100 rounded-full h-2 overflow-hidden">
             <div id="rawProgressBar" class="bg-blue-600 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
           </div>
         </div>
 
         <!-- Weighted Score Card -->
-        <div class="bg-white rounded-2xl border-2 border-indigo-200 p-5 shadow-sm">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold uppercase tracking-wider text-indigo-700">傾斜配点 換算後</span>
-            <span class="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-indigo-50 text-indigo-700">志望学部基準</span>
+        <div class="bg-white rounded-2xl border-2 border-indigo-200 p-3.5 sm:p-5 shadow-sm">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[11px] sm:text-xs font-semibold text-indigo-700">傾斜配点 換算後</span>
+            <span class="hidden sm:inline-block px-2 py-0.5 text-[11px] font-semibold rounded-full bg-indigo-50 text-indigo-700">学部配点基準</span>
           </div>
-          <div class="mt-2 flex items-baseline justify-between gap-2">
+          <div class="mt-1.5 sm:mt-2 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
             <div>
-              <span id="weightedTotalScore" class="text-3xl font-extrabold text-slate-900">0</span>
-              <span id="weightedTotalMax" class="text-sm font-medium text-slate-500 ml-1">/ 500 点</span>
+              <span id="weightedTotalScore" class="text-xl sm:text-3xl font-extrabold text-slate-900">0</span>
+              <span id="weightedTotalMax" class="text-[11px] sm:text-sm font-medium text-slate-500 ml-0.5">/ 1000 点</span>
             </div>
-            <div class="text-right">
-              <span id="weightedPctValue" class="text-2xl font-extrabold text-indigo-700">0.00</span>
-              <span class="text-sm font-bold text-indigo-700">%</span>
+            <div>
+              <span id="weightedPctValue" class="text-2xl sm:text-2xl font-extrabold text-indigo-700">0.00</span>
+              <span class="text-xs sm:text-sm font-bold text-indigo-700">%</span>
             </div>
           </div>
-          <div class="mt-3 w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+          <div class="mt-2.5 w-full bg-slate-100 rounded-full h-2 overflow-hidden">
             <div id="weightedProgressBar" class="bg-indigo-600 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
           </div>
         </div>
 
-        <!-- Diff & Target Card -->
-        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+        <!-- Diff & Target Card (Spans 2 cols on mobile) -->
+        <div class="col-span-2 md:col-span-1 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-col justify-between">
           <div>
             <div class="flex items-center justify-between">
-              <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">素点率との差</span>
+              <span class="text-xs font-semibold text-slate-500">素点率との差</span>
               <span id="diffPctBadge" class="inline-flex items-center px-2.5 py-1 rounded-full text-sm font-bold bg-slate-100 text-slate-700">0.00 pt</span>
             </div>
-            <p id="diffHintText" class="text-xs text-slate-600 mt-2 leading-relaxed"></p>
+            <p id="diffHintText" class="text-xs text-slate-600 mt-1.5 leading-relaxed"></p>
           </div>
           <div class="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
             <label for="targetPctInput" class="text-xs font-semibold text-slate-600 whitespace-nowrap">目標得点率:</label>
             <div class="flex items-center gap-1">
-              <input type="number" id="targetPctInput" min="0" max="100" step="0.5" value="83"
-                class="no-spinner w-16 px-2 py-1 text-right text-sm font-bold border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <input type="number" id="targetPctInput" min="0" max="100" step="0.5" value="85" inputmode="decimal"
+                class="no-spinner w-16 px-2 py-1.5 text-right text-sm font-bold border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
               <span class="text-xs font-semibold text-slate-500">%</span>
               <span class="text-xs text-slate-400 mx-1">→</span>
               <span id="targetPointsNeeded" class="text-sm font-bold text-slate-900">0 点</span>
@@ -101,72 +110,54 @@
         </div>
       </div>
 
-      <!-- Main Grid: Left Inputs / Right Chart & Controls -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <!-- Left: Preset & Score Table -->
+      <!-- Main Grid: Left Inputs / Right Chart & Explanation -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <!-- Left: Score & Weight List -->
         <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <!-- Preset Bar -->
-          <div class="p-4 sm:p-5 bg-slate-50 border-b border-slate-200 space-y-3">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <label for="presetSelect" class="text-sm font-bold text-slate-800">志望大学・学部プリセット</label>
-              <div class="flex flex-wrap items-center gap-2 no-print">
-                <button type="button" id="openSaveModalBtn" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition-colors">
-                  現在の配点を保存
-                </button>
-                <button type="button" id="deletePresetBtn" class="hidden px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors">
-                  削除
-                </button>
-              </div>
-            </div>
-            <select id="presetSelect" class="w-full px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
-            <p id="presetNote" class="text-xs text-slate-500"></p>
-          </div>
-
-          <!-- Quick Action Toolbar -->
-          <div class="px-4 py-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-white no-print">
-            <span class="text-xs text-slate-500">チェックを外した科目は素点計算から除外されます</span>
-            <div class="flex items-center gap-1.5">
-              <button type="button" id="fillSampleBtn" class="px-2.5 py-1 text-xs font-medium rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200">85%入力</button>
-              <button type="button" id="fillFullBtn" class="px-2.5 py-1 text-xs font-medium rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200">満点</button>
-              <button type="button" id="resetScoresBtn" class="px-2.5 py-1 text-xs font-medium rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200">0点</button>
-              <button type="button" id="copySummaryBtn" class="px-2.5 py-1 text-xs font-semibold rounded-md bg-blue-50 text-blue-700 hover:bg-blue-100">結果コピー</button>
+          <!-- Action Toolbar -->
+          <div class="px-3.5 sm:px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50 no-print">
+            <button type="button" id="openRegisterBtn" class="px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-sm">
+              + この配点を学校として登録
+            </button>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" id="fillSampleBtn" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100">85%</button>
+              <button type="button" id="fillFullBtn" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100">満点</button>
+              <button type="button" id="resetScoresBtn" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100">0点</button>
+              <button type="button" id="resetWeightsBtn" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100">等倍に戻す</button>
             </div>
           </div>
 
-          <!-- Score Table -->
-          <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse">
-              <thead>
-                <tr class="border-b border-slate-200 bg-slate-50/60 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  <th class="py-2.5 pl-3 pr-2">科目</th>
-                  <th class="py-2.5 px-2">素点入力</th>
-                  <th class="py-2.5 px-2">傾斜後満点</th>
-                  <th class="py-2.5 px-2 text-right hidden md:table-cell">換算倍率</th>
-                  <th class="py-2.5 pl-2 pr-3 text-right">傾斜後得点</th>
-                </tr>
-              </thead>
-              <tbody id="subjectTableBody"></tbody>
-            </table>
+          <!-- Desktop Column Header -->
+          <div class="hidden md:grid md:grid-cols-12 md:items-center md:gap-2 px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <div class="col-span-4">科目（チェックで素点対象）</div>
+            <div class="col-span-4">素点入力</div>
+            <div class="col-span-4 grid grid-cols-12">
+              <div class="col-span-6">傾斜後満点</div>
+              <div class="col-span-3 text-right">倍率</div>
+              <div class="col-span-3 text-right">換算点</div>
+            </div>
           </div>
+
+          <!-- Responsive Subject List -->
+          <div id="subjectList"></div>
         </div>
 
         <!-- Right: Chart & Explanation -->
         <div class="lg:col-span-5 space-y-5">
-          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
             <h2 class="text-sm font-bold text-slate-800 mb-1">科目別 得点率・寄与度グラフ</h2>
             <p class="text-xs text-slate-500 mb-4">素点得点率（青）と傾斜後合計に対する各科目の獲得寄与（緑）</p>
-            <div class="relative h-72">
+            <div class="relative h-64 sm:h-72">
               <canvas id="subjectChart"></canvas>
             </div>
           </div>
 
-          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-2.5">
-            <h3 class="text-sm font-bold text-slate-800">このツールの計算仕様</h3>
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-2">
+            <h3 class="text-sm font-bold text-slate-800">使い方</h3>
             <ul class="text-xs text-slate-600 space-y-1.5 list-disc pl-4 leading-relaxed">
-              <li><strong>共通テスト素点得点率</strong>: 左端のチェックが入った受験科目の素点合計 ÷ 素点満点合計で算出します。</li>
-              <li><strong>傾斜後得点</strong>: 各科目ごとに <code>素点 × (傾斜後満点 ÷ 素点満点)</code> で換算し、全科目の合計から傾斜後得点率を算出します。</li>
-              <li><strong>自由カスタマイズ</strong>: 「傾斜後満点」欄を書き換えると任意の大学・学部（私大共通テスト利用含む）に対応します。不要な科目は <code>0</code> を入力してください。</li>
-              <li>※実際の出願時は各大学の最新「学生募集要項」にて端数処理・第1解答科目指定・選択科目条件を必ずご確認ください。</li>
+              <li><strong>素点と傾斜満点を入力</strong>: 受験しない科目は左のチェックを外し、傾斜配点で使わない科目は「傾斜満点」を <code>0</code> にしてください。</li>
+              <li><strong>複数校の登録と比較</strong>: 「+ この配点を学校として登録」から志望校をいくつか登録すると、「登録校を比較」タブで現在の素点に対する全校の傾斜得点・得点率を一覧比較できます。</li>
+              <li><strong>自動保存</strong>: 入力した点数・登録した学校はブラウザ内に自動保存されます。</li>
             </ul>
           </div>
         </div>
@@ -174,56 +165,101 @@
     </section>
 
     <!-- Compare Panel -->
-    <section id="panelCompare" class="hidden space-y-4">
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 class="text-base font-bold text-slate-900">登録プリセット・保存学部 一括比較</h2>
-            <p class="text-xs text-slate-500 mt-0.5">現在入力している共通テスト素点を、すべての学部配点に一括適用して比較します。</p>
-          </div>
-          <button type="button" id="toggleSortBtn" class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-50 self-start sm:self-auto">
-            並び替え: <span id="sortLabel">得点率 高い順</span>
-          </button>
+    <section id="panelCompare" class="hidden space-y-5">
+      <!-- Empty State -->
+      <div id="compareEmptyState" class="bg-white rounded-2xl border border-slate-200 p-8 sm:p-12 text-center shadow-sm space-y-4">
+        <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 font-bold text-xl">校</div>
+        <div class="space-y-1.5 max-w-md mx-auto">
+          <h2 class="text-base sm:text-lg font-bold text-slate-900">まだ比較する学校が登録されていません</h2>
+          <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+            「計算・入力」画面で各科目の傾斜後満点を設定し、<strong>「+ この配点を学校として登録」</strong>ボタンから志望校を登録してください。
+          </p>
         </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-500">
-                <th class="py-3 px-4">大学・学部 / テンプレート</th>
-                <th class="py-3 px-3 text-right">傾斜後得点</th>
-                <th class="py-3 px-3 text-right">傾斜後得点率</th>
-                <th class="py-3 px-3 text-right">素点率との差</th>
-                <th class="py-3 px-4 text-right">操作</th>
-              </tr>
-            </thead>
-            <tbody id="compareTableBody"></tbody>
-          </table>
+        <button type="button" id="goToSimulatorBtn" class="px-5 py-2.5 rounded-xl text-sm font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors">
+          計算・入力画面へ戻る
+        </button>
+      </div>
+
+      <!-- Populated Comparison Content -->
+      <div id="compareContent" class="hidden space-y-5">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">登録した学校の比較</h2>
+              <p class="text-xs text-slate-500 mt-0.5">現在の共通テスト素点: <strong id="compareRawRef" class="text-blue-700"></strong></p>
+            </div>
+            <button type="button" id="toggleSortBtn" class="px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-xl border border-slate-300 bg-white hover:bg-slate-50 self-start sm:self-auto">
+              並び替え: <span id="sortLabel">得点率 高い順</span>
+            </button>
+          </div>
+
+          <!-- Desktop header -->
+          <div class="hidden md:grid md:grid-cols-12 px-4 py-2.5 border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-500">
+            <div class="col-span-4">登録校名</div>
+            <div class="col-span-4 text-right">傾斜後得点 / 得点率</div>
+            <div class="col-span-4 text-right">素点差・操作</div>
+          </div>
+
+          <div id="compareSchoolList"></div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+          <h3 class="text-sm font-bold text-slate-800 mb-1">登録校別の傾斜後得点率グラフ</h3>
+          <p class="text-xs text-slate-500 mb-3">青の点線が共通テスト素点の得点率です</p>
+          <div class="relative h-64 sm:h-72">
+            <canvas id="schoolsChart"></canvas>
+          </div>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- Save Custom Preset Modal -->
-  <div id="saveModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
-      <h3 class="text-base font-bold text-slate-900">現在の傾斜配点を保存</h3>
-      <p class="text-xs text-slate-600">設定中の各科目の傾斜後満点を、ブラウザに保存していつでも呼び出せます。</p>
+  <!-- Sticky Mobile Bottom Summary Bar -->
+  <div class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 px-3 py-2.5 flex items-center justify-between gap-2 shadow-lg no-print">
+    <div class="flex items-center gap-3 min-w-0">
       <div>
-        <label for="customPresetNameInput" class="block text-xs font-semibold text-slate-700 mb-1">大学・学部・方式名</label>
-        <input type="text" id="customPresetNameInput" placeholder="例: 〇〇大学 医学部 前期"
-          class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <div class="text-[10px] text-slate-500">素点率</div>
+        <div id="stickyRawPct" class="text-sm font-extrabold text-blue-600">0.00%</div>
+      </div>
+      <div class="text-slate-300">→</div>
+      <div>
+        <div class="text-[10px] text-indigo-700 font-semibold">傾斜後 (<span id="stickyWeightedScore">0/1000</span>)</div>
+        <div id="stickyWeightedPct" class="text-sm font-extrabold text-indigo-700">0.00%</div>
+      </div>
+    </div>
+    <button type="button" id="stickyRegisterBtn" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white active:bg-indigo-700 shrink-0">
+      + 学校登録
+    </button>
+  </div>
+
+  <!-- Register School Modal -->
+  <div id="registerModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white rounded-t-2xl sm:rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-xl space-y-4">
+      <h3 class="text-base font-bold text-slate-900">現在の傾斜配点を学校として登録</h3>
+      <p class="text-xs text-slate-600">入力中の各科目の傾斜後満点を保存し、「登録校を比較」タブで他の学校と並べて比較できます。</p>
+      <div class="space-y-3">
+        <div>
+          <label for="schoolNameInput" class="block text-xs font-semibold text-slate-700 mb-1">学校名・学部・方式名</label>
+          <input type="text" id="schoolNameInput" placeholder="例: 〇〇大学 医学部 前期"
+            class="w-full px-3 py-2.5 text-base sm:text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        </div>
+        <div>
+          <label for="schoolTargetInput" class="block text-xs font-semibold text-slate-700 mb-1">目標得点率（任意・%）</label>
+          <input type="number" id="schoolTargetInput" min="0" max="100" step="0.5" value="85" inputmode="decimal"
+            class="w-full px-3 py-2.5 text-base sm:text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        </div>
       </div>
       <div class="flex justify-end gap-2 pt-2">
-        <button type="button" id="closeSaveModalBtn" class="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50">キャンセル</button>
-        <button type="button" id="confirmSavePresetBtn" class="px-4 py-2 text-xs font-semibold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700">保存する</button>
+        <button type="button" id="closeRegisterModalBtn" class="px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50">キャンセル</button>
+        <button type="button" id="confirmRegisterBtn" class="px-4 py-2.5 text-xs sm:text-sm font-bold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700">登録する</button>
       </div>
     </div>
   </div>
 
   <!-- Toast Container -->
-  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+  <div id="toastContainer" class="fixed bottom-16 md:bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
-  <script src="presets.js"></script>
+  <script src="subjects.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
